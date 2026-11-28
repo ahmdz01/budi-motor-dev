@@ -22,19 +22,45 @@ function buildProductName(result: AIProductResult): string {
     .map((value) => value?.trim().replace(/\s+/g, ' ') ?? '')
     .filter((value) => value.length > 0);
 
-  const uniqueParts: string[] = [];
+  const acceptedParts: string[] = [];
 
   for (const part of parts) {
-    const alreadyIncluded = uniqueParts.some((existing) =>
-      normalizeText(existing).includes(normalizeText(part))
-    );
+    const words = part.split(/\s+/);
 
-    if (!alreadyIncluded) {
-      uniqueParts.push(part);
+    const normalizeToken = (word: string) =>
+      word.toLocaleLowerCase('id-ID').replace(/[.,;:()[\]{}]/g, '');
+
+    const currentWords = words.map(normalizeToken);
+
+    const previousWords = acceptedParts.flatMap((value) => value.split(/\s+/)).map(normalizeToken);
+
+    let overlap = 0;
+
+    for (let size = Math.min(words.length, previousWords.length); size > 0; size--) {
+      const prefix = currentWords.slice(0, size);
+
+      const isDuplicate = previousWords.some(
+        (_, startIndex) =>
+          startIndex + size <= previousWords.length &&
+          prefix.every(
+            (word, offset) => word.length > 0 && word === previousWords[startIndex + offset]
+          )
+      );
+
+      if (isDuplicate) {
+        overlap = size;
+        break;
+      }
+    }
+
+    const remainingWords = words.slice(overlap);
+
+    if (remainingWords.length > 0) {
+      acceptedParts.push(remainingWords.join(' '));
     }
   }
 
-  return uniqueParts.join(' — ');
+  return acceptedParts.join(' — ');
 }
 
 export default function NewProductPage() {
