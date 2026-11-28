@@ -66,10 +66,7 @@ describe('sp_approve_service_estimate', () => {
     return serviceId;
   }
 
-  // CATATAN: sama seperti sp_send_service_estimate, RPC ini juga
-  // RETURNS TABLE (status varchar) dengan query tanpa alias di
-  // dalamnya — diduga kena bug ambiguous-column yang sama.
-  it('Kasir catat pelanggan SETUJU, status balik ke Dikerjakan', async () => {
+  it('Kasir catat pelanggan SETUJU, status kembali ke Dikerjakan', async () => {
     const serviceId = await createPendingApprovalService();
 
     const { data, error } = await kasir.client.rpc('sp_approve_service_estimate', {
@@ -81,7 +78,7 @@ describe('sp_approve_service_estimate', () => {
     expect(data![0].status).toBe('in_progress');
   });
 
-  it('Kasir catat pelanggan TOLAK, status tetap balik ke Dikerjakan (bukan dibatalkan)', async () => {
+  it('Kasir catat pelanggan TOLAK, status menjadi Dibatalkan', async () => {
     const serviceId = await createPendingApprovalService();
 
     const { data, error } = await kasir.client.rpc('sp_approve_service_estimate', {
@@ -91,17 +88,18 @@ describe('sp_approve_service_estimate', () => {
     });
 
     expect(error).toBeNull();
-    expect(data![0].status).toBe('in_progress');
+    expect(data![0].status).toBe('cancelled');
 
-    const { data: history } = await supabaseAdmin
+    const { data: history, error: historyError } = await supabaseAdmin
       .from('service_status_history')
       .select('reason')
       .eq('service_id', serviceId)
-      .eq('status_to', 'in_progress')
+      .eq('status_to', 'cancelled')
       .order('created_at', { ascending: false })
       .limit(1)
       .single();
 
+    expect(historyError).toBeNull();
     expect(history!.reason).toContain('menolak');
   });
 
