@@ -40,13 +40,13 @@ export function AIProductEntry({
   function handleFile(file: File | undefined) {
   if (!file) return;
 
-  if (!file.type.startsWith('image/')) {
-    alert('File harus berupa gambar.');
+  if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+    alert('Format gambar harus JPEG, PNG, atau WEBP.');
     return;
   }
 
-  if (file.size > 10 * 1024 * 1024) {
-    alert('Ukuran gambar maksimal 10 MB.');
+  if (file.size > 4 * 1024 * 1024) {
+    alert('Ukuran gambar maksimal 4 MB.');
     return;
   }
 
@@ -176,7 +176,7 @@ setAiResult(null);
           <input
             ref={cameraInputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             capture="environment"
             className="hidden"
             onChange={(event) => {
