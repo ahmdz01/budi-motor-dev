@@ -1,5 +1,10 @@
 'use client';
-
+import Link from 'next/link';
+import { useProducts } from '@/features/master-data/hooks/useProducts';
+import {
+  findPotentialDuplicates,
+  type ProductDuplicateCandidate,
+} from '@/features/master-data/utils/productDuplicate';
 import { useState } from 'react';
 import { ProductForm } from '@/features/master-data/components/ProductForm';
 import {
@@ -10,6 +15,7 @@ import { useCreateProduct } from '@/features/master-data/hooks/useProductMutatio
 import { useCategories } from '@/features/master-data/hooks/useCategories';
 import { useBrands } from '@/features/master-data/hooks/useBrands';
 import type { ProductInput } from '@/features/master-data/validation/productSchema';
+import { buildProductName } from '@/features/master-data/utils/productName';
 
 function normalizeText(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('id-ID');
@@ -17,61 +23,23 @@ function normalizeText(value: string): string {
 
 // Gabungkan nama, tipe, dan spesifikasi tanpa mengulang informasi
 // yang sudah tercantum pada bagian sebelumnya.
-function buildProductName(result: AIProductResult): string {
-  const parts = [result.name, result.type, result.specification]
-    .map((value) => value?.trim().replace(/\s+/g, ' ') ?? '')
-    .filter((value) => value.length > 0);
-
-  const acceptedParts: string[] = [];
-
-  for (const part of parts) {
-    const words = part.split(/\s+/);
-
-    const normalizeToken = (word: string) =>
-      word.toLocaleLowerCase('id-ID').replace(/[.,;:()[\]{}]/g, '');
-
-    const currentWords = words.map(normalizeToken);
-
-    const previousWords = acceptedParts.flatMap((value) => value.split(/\s+/)).map(normalizeToken);
-
-    let overlap = 0;
-
-    for (let size = Math.min(words.length, previousWords.length); size > 0; size--) {
-      const prefix = currentWords.slice(0, size);
-
-      const isDuplicate = previousWords.some(
-        (_, startIndex) =>
-          startIndex + size <= previousWords.length &&
-          prefix.every(
-            (word, offset) => word.length > 0 && word === previousWords[startIndex + offset]
-          )
-      );
-
-      if (isDuplicate) {
-        overlap = size;
-        break;
-      }
-    }
-
-    const remainingWords = words.slice(overlap);
-
-    if (remainingWords.length > 0) {
-      acceptedParts.push(remainingWords.join(' '));
-    }
-  }
-
-  return acceptedParts.join(' — ');
-}
 
 export default function NewProductPage() {
   const createProduct = useCreateProduct();
 
   const { data: categories = [] } = useCategories();
   const { data: brands = [] } = useBrands();
+  const {
+    data: products = [],
+    isLoading: isProductsLoading,
+    isError: isProductsError,
+  } = useProducts();
 
   const [showAI, setShowAI] = useState(false);
   const [aiDraft, setAiDraft] = useState<Partial<ProductInput> | null>(null);
   const [aiMappingNotices, setAiMappingNotices] = useState<string[]>([]);
+  const [potentialDuplicates, setPotentialDuplicates] = useState<ProductDuplicateCandidate[]>([]);
+  const [duplicateCheckCompleted, setDuplicateCheckCompleted] = useState(false);
 
   function handleApplyAI(result: AIProductResult) {
     const categoryName = result.category?.trim() ?? '';
@@ -91,6 +59,28 @@ export default function NewProductPage() {
     const productName = buildProductName(result);
 
     const notices: string[] = [];
+
+    if (isProductsLoading || isProductsError) {
+      notices.push(
+        isProductsLoading
+          ? 'Data inventori masih dimuat. Pemeriksaan kemungkinan barang duplikat belum dapat dilakukan. Periksa daftar barang sebelum menyimpan.'
+          : 'Data inventori gagal dimuat. Pemeriksaan kemungkinan barang duplikat tidak dapat dilakukan. Periksa daftar barang sebelum menyimpan.'
+      );
+
+      setPotentialDuplicates([]);
+      setDuplicateCheckCompleted(false);
+    } else {
+      const candidates = findPotentialDuplicates({
+        name: productName,
+        products,
+        brandId: matchedBrand?.id ?? null,
+        categoryId: matchedCategory?.id ?? null,
+        limit: 5,
+      });
+
+      setPotentialDuplicates(candidates);
+      setDuplicateCheckCompleted(true);
+    }
 
     if (categoryName && !matchedCategory) {
       notices.push(
@@ -145,6 +135,8 @@ export default function NewProductPage() {
           type="button"
           onClick={() => {
             setAiMappingNotices([]);
+            setPotentialDuplicates([]);
+            setDuplicateCheckCompleted(false);
             setShowAI(true);
           }}
           className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800"
@@ -164,6 +156,70 @@ export default function NewProductPage() {
               <li key={index}>{notice}</li>
             ))}
           </ul>
+        </div>
+      )}
+
+      {duplicateCheckCompleted && potentialDuplicates.length === 0 && (
+        <div role="status" className="mb-4 rounded-lg border border-green-200 bg-green-50 p-4">
+          <p className="text-sm font-semibold text-green-900">
+            Tidak ditemukan kandidat barang yang mirip.
+          </p>
+          <p className="mt-1 text-sm text-green-800">
+            Tetap periksa kembali nama dan spesifikasi barang sebelum menyimpan.
+          </p>
+        </div>
+      )}
+
+      {potentialDuplicates.length > 0 && (
+        <div role="alert" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+          <h2 className="text-sm font-semibold text-amber-900">
+            Ditemukan barang yang mungkin sama
+          </h2>
+
+          <p className="mt-1 text-sm text-amber-800">
+            Bandingkan kandidat berikut sebelum menyimpan. Kemiripan nama bukan berarti barang
+            tersebut pasti sama.
+          </p>
+
+          <ul className="mt-3 space-y-3">
+            {potentialDuplicates.map((product) => (
+              <li key={product.id} className="rounded-lg border border-amber-200 bg-white p-3">
+                <p className="font-semibold text-neutral-900">{product.name}</p>
+
+                <p className="mt-1 text-xs text-neutral-600">SKU: {product.sku}</p>
+
+                <p className="text-xs text-neutral-600">
+                  Merek: {product.brand_name ?? 'Belum diatur'}
+                </p>
+
+                <p className="text-xs text-neutral-600">
+                  Kategori: {product.category_name ?? 'Belum diatur'}
+                </p>
+
+                <p className="text-xs text-neutral-600">Stok tercatat: {product.total_stock}</p>
+
+                <div className="mt-2 flex items-center justify-between gap-3">
+                  <span className="text-xs font-medium text-amber-700">
+                    Kemiripan nama: {product.similarity}%
+                  </span>
+
+                  <Link
+                    href={`/inventory/${product.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-sm font-medium text-blue-600 hover:underline"
+                  >
+                    Lihat detail
+                  </Link>
+                </div>
+              </li>
+            ))}
+          </ul>
+
+          <p className="mt-3 text-xs text-amber-800">
+            Kamu tetap bisa menyimpan barang baru apabila sudah memastikan bahwa barang tersebut
+            memang berbeda.
+          </p>
         </div>
       )}
 
