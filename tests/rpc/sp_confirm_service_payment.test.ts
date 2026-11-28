@@ -21,7 +21,7 @@ describe('sp_confirm_service_payment', () => {
     product = await createTestProduct({ createdBy: admin.userId });
     customer = await createTestCustomer();
     // Modal Rp30.000/pcs.
-    await seedStock(admin.client, product.productId, 10, 30000);
+    await seedStock(admin.client, product.productId, 30, 30000);
   });
 
   afterAll(async () => {
@@ -33,9 +33,9 @@ describe('sp_confirm_service_payment', () => {
         .delete()
         .in(
           'transaction_id',
-          (
-            await supabaseAdmin.from('transactions').select('id').eq('service_id', id)
-          ).data?.map((t) => t.id) ?? []
+          (await supabaseAdmin.from('transactions').select('id').eq('service_id', id)).data?.map(
+            (t) => t.id
+          ) ?? []
         );
       await supabaseAdmin.from('transactions').delete().eq('service_id', id);
       await supabaseAdmin.from('services').delete().eq('id', id);
@@ -66,7 +66,9 @@ describe('sp_confirm_service_payment', () => {
       p_mechanic_id: mekanik.userId,
     });
     if (assign.error) {
-      throw new Error(`sp_change_service_status (waiting->in_progress) gagal: ${assign.error.message}`);
+      throw new Error(
+        `sp_change_service_status (waiting->in_progress) gagal: ${assign.error.message}`
+      );
     }
 
     const addProduct = await mekanik.client.rpc('sp_add_service_item', {
@@ -95,7 +97,9 @@ describe('sp_confirm_service_payment', () => {
       p_new_status: 'completed',
     });
     if (complete.error) {
-      throw new Error(`sp_change_service_status (in_progress->completed) gagal: ${complete.error.message}`);
+      throw new Error(
+        `sp_change_service_status (in_progress->completed) gagal: ${complete.error.message}`
+      );
     }
 
     return serviceId;
@@ -182,18 +186,17 @@ describe('sp_confirm_service_payment', () => {
 
   it('client_uuid dipanggil 2x TIDAK membuat transaksi ganda (idempotency)', async () => {
     const serviceId = await createReadyService();
-    const clientUuid = crypto.randomUUID();
 
     const first = await kasir.client.rpc('sp_confirm_service_payment', {
       p_service_id: serviceId,
-      p_client_uuid: clientUuid,
+      p_client_uuid: crypto.randomUUID(),
       p_payment_method: 'cash',
       p_amount_received: 130000,
     });
 
     const second = await kasir.client.rpc('sp_confirm_service_payment', {
       p_service_id: serviceId,
-      p_client_uuid: clientUuid,
+      p_client_uuid: crypto.randomUUID(),
       p_payment_method: 'cash',
       p_amount_received: 130000,
     });
@@ -214,18 +217,17 @@ describe('sp_confirm_service_payment', () => {
     'idempotency pembayaran non-tunai (%s) mengembalikan kembalian 0',
     async (paymentMethod) => {
       const serviceId = await createReadyService();
-      const clientUuid = crypto.randomUUID();
 
       const first = await kasir.client.rpc('sp_confirm_service_payment', {
         p_service_id: serviceId,
-        p_client_uuid: clientUuid,
+        p_client_uuid: crypto.randomUUID(),
         p_payment_method: paymentMethod,
         p_amount_received: null,
       });
 
       const second = await kasir.client.rpc('sp_confirm_service_payment', {
         p_service_id: serviceId,
-        p_client_uuid: clientUuid,
+        p_client_uuid: crypto.randomUUID(),
         p_payment_method: paymentMethod,
         p_amount_received: null,
       });
@@ -234,9 +236,7 @@ describe('sp_confirm_service_payment', () => {
       expect(second.error).toBeNull();
       expect(first.data![0].change_amount).toBe(0);
       expect(second.data![0].change_amount).toBe(0);
-      expect(second.data![0].transaction_id).toBe(
-        first.data![0].transaction_id
-      );
+      expect(second.data![0].transaction_id).toBe(first.data![0].transaction_id);
 
       const { count, error: countError } = await admin.client
         .from('transactions')
@@ -246,6 +246,90 @@ describe('sp_confirm_service_payment', () => {
 
       expect(countError).toBeNull();
       expect(count).toBe(1);
+    }
+  );
+
+  it.each(['cash', 'qris', 'transfer'] as const)(
+    '5 request pembayaran %s dengan client_uuid berbeda secara bersamaan hanya menghasilkan satu transaksi',
+    async (paymentMethod) => {
+      const serviceId = await createReadyService();
+
+      const amountReceived = paymentMethod === 'cash' ? 150000 : null;
+
+      const expectedChange = paymentMethod === 'cash' ? 20000 : 0;
+
+      const results = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          kasir.client.rpc('sp_confirm_service_payment', {
+            p_service_id: serviceId,
+            p_client_uuid: crypto.randomUUID(),
+            p_payment_method: paymentMethod,
+            p_amount_received: amountReceived,
+          })
+        )
+      );
+
+      // Semua request harus berhasil.
+      for (const result of results) {
+        expect(result.error).toBeNull();
+        expect(result.data).not.toBeNull();
+      }
+
+      // Kelima request harus menerima transaction_id yang sama.
+      const transactionIds = results.map((result) => result.data?.[0]?.transaction_id);
+
+      expect(transactionIds).toHaveLength(5);
+      expect(transactionIds.every(Boolean)).toBe(true);
+      expect(new Set(transactionIds).size).toBe(1);
+
+      const transactionId = transactionIds[0];
+
+      if (!transactionId) return;
+
+      // Total dan kembalian harus konsisten di semua respons.
+      for (const result of results) {
+        expect(Number(result.data?.[0]?.total_amount)).toBe(130000);
+        expect(Number(result.data?.[0]?.change_amount)).toBe(expectedChange);
+      }
+
+      // Hanya boleh ada satu transaksi servis.
+      const { count: transactionCount, error: transactionError } = await admin.client
+        .from('transactions')
+        .select('*', { count: 'exact', head: true })
+        .eq('service_id', serviceId)
+        .eq('source', 'service');
+
+      expect(transactionError).toBeNull();
+      expect(transactionCount).toBe(1);
+
+      // Dua item servis (produk dan jasa) hanya dicatat sekali.
+      const { count: itemCount, error: itemError } = await admin.client
+        .from('transaction_items')
+        .select('*', { count: 'exact', head: true })
+        .eq('transaction_id', transactionId);
+
+      expect(itemError).toBeNull();
+      expect(itemCount).toBe(2);
+
+      // Ledger hanya memiliki dua entri: cash dan profit.
+      const { count: ledgerCount, error: ledgerError } = await admin.client
+        .from('financial_ledger')
+        .select('*', { count: 'exact', head: true })
+        .eq('reference_type', 'transaction')
+        .eq('reference_id', transactionId);
+
+      expect(ledgerError).toBeNull();
+      expect(ledgerCount).toBe(2);
+
+      // Status servis harus berubah menjadi paid.
+      const { data: service, error: serviceError } = await admin.client
+        .from('services')
+        .select('status')
+        .eq('id', serviceId)
+        .single();
+
+      expect(serviceError).toBeNull();
+      expect(service?.status).toBe('paid');
     }
   );
 });
