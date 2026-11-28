@@ -210,4 +210,42 @@ describe('sp_confirm_service_payment', () => {
 
     expect(count).toBe(1);
   });
+  it.each(['qris', 'transfer'] as const)(
+    'idempotency pembayaran non-tunai (%s) mengembalikan kembalian 0',
+    async (paymentMethod) => {
+      const serviceId = await createReadyService();
+      const clientUuid = crypto.randomUUID();
+
+      const first = await kasir.client.rpc('sp_confirm_service_payment', {
+        p_service_id: serviceId,
+        p_client_uuid: clientUuid,
+        p_payment_method: paymentMethod,
+        p_amount_received: null,
+      });
+
+      const second = await kasir.client.rpc('sp_confirm_service_payment', {
+        p_service_id: serviceId,
+        p_client_uuid: clientUuid,
+        p_payment_method: paymentMethod,
+        p_amount_received: null,
+      });
+
+      expect(first.error).toBeNull();
+      expect(second.error).toBeNull();
+      expect(first.data![0].change_amount).toBe(0);
+      expect(second.data![0].change_amount).toBe(0);
+      expect(second.data![0].transaction_id).toBe(
+        first.data![0].transaction_id
+      );
+
+      const { count, error: countError } = await admin.client
+        .from('transactions')
+        .select('id', { count: 'exact', head: true })
+        .eq('service_id', serviceId)
+        .eq('source', 'service');
+
+      expect(countError).toBeNull();
+      expect(count).toBe(1);
+    }
+  );
 });
