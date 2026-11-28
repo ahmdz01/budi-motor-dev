@@ -11,6 +11,32 @@ import { useCategories } from '@/features/master-data/hooks/useCategories';
 import { useBrands } from '@/features/master-data/hooks/useBrands';
 import type { ProductInput } from '@/features/master-data/validation/productSchema';
 
+function normalizeText(value: string): string {
+  return value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('id-ID');
+}
+
+// Gabungkan nama, tipe, dan spesifikasi tanpa mengulang informasi
+// yang sudah tercantum pada bagian sebelumnya.
+function buildProductName(result: AIProductResult): string {
+  const parts = [result.name, result.type, result.specification]
+    .map((value) => value?.trim().replace(/\s+/g, ' ') ?? '')
+    .filter((value) => value.length > 0);
+
+  const uniqueParts: string[] = [];
+
+  for (const part of parts) {
+    const alreadyIncluded = uniqueParts.some((existing) =>
+      normalizeText(existing).includes(normalizeText(part))
+    );
+
+    if (!alreadyIncluded) {
+      uniqueParts.push(part);
+    }
+  }
+
+  return uniqueParts.join(' — ');
+}
+
 export default function NewProductPage() {
   const createProduct = useCreateProduct();
 
@@ -19,22 +45,49 @@ export default function NewProductPage() {
 
   const [showAI, setShowAI] = useState(false);
   const [aiDraft, setAiDraft] = useState<Partial<ProductInput> | null>(null);
+  const [aiMappingNotices, setAiMappingNotices] = useState<string[]>([]);
 
   function handleApplyAI(result: AIProductResult) {
-    const matchedCategory = categories.find(
-      (category) =>
-        category.name.trim().toLowerCase() ===
-        result.category?.trim().toLowerCase()
-    );
+    const categoryName = result.category?.trim() ?? '';
+    const brandName = result.brand?.trim() ?? '';
 
-    const matchedBrand = brands.find(
-      (brand) =>
-        brand.name.trim().toLowerCase() ===
-        result.brand?.trim().toLowerCase()
-    );
+    // Cocokkan kategori dengan data master.
+    const matchedCategory = categoryName
+      ? categories.find((category) => normalizeText(category.name) === normalizeText(categoryName))
+      : undefined;
+
+    // Cocokkan merek dengan data master.
+    const matchedBrand = brandName
+      ? brands.find((brand) => normalizeText(brand.name) === normalizeText(brandName))
+      : undefined;
+
+    // Gabungkan nama barang, tipe, dan spesifikasi.
+    const productName = buildProductName(result);
+
+    const notices: string[] = [];
+
+    if (categoryName && !matchedCategory) {
+      notices.push(
+        `Kategori "${categoryName}" belum tersedia dalam data master. Silakan pilih atau buat kategori pada form.`
+      );
+    }
+
+    if (brandName && !matchedBrand) {
+      notices.push(
+        `Merek "${brandName}" belum tersedia dalam data master. Silakan pilih atau buat merek pada form.`
+      );
+    }
+
+    if (productName.length > 150) {
+      notices.push(
+        'Gabungan nama, tipe, dan spesifikasi melebihi 150 karakter. Ringkas nama barang sebelum menyimpan.'
+      );
+    }
+
+    setAiMappingNotices(notices);
 
     setAiDraft({
-      name: result.name ?? '',
+      name: productName,
       categoryId: matchedCategory?.id ?? null,
       brandId: matchedBrand?.id ?? null,
       locationLabel: '',
@@ -50,14 +103,9 @@ export default function NewProductPage() {
   if (showAI) {
     return (
       <div className="p-4">
-        <h1 className="mb-4 text-xl font-semibold">
-          Tambah Barang dengan AI
-        </h1>
+        <h1 className="mb-4 text-xl font-semibold">Tambah Barang dengan AI</h1>
 
-        <AIProductEntry
-          onCancel={() => setShowAI(false)}
-          onApply={handleApplyAI}
-        />
+        <AIProductEntry onCancel={() => setShowAI(false)} onApply={handleApplyAI} />
       </div>
     );
   }
@@ -69,12 +117,29 @@ export default function NewProductPage() {
 
         <button
           type="button"
-          onClick={() => setShowAI(true)}
+          onClick={() => {
+            setAiMappingNotices([]);
+            setShowAI(true);
+          }}
           className="rounded-md bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-800"
         >
           ✨ Tambah dengan AI
         </button>
       </div>
+
+      {aiMappingNotices.length > 0 && (
+        <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4">
+          <p className="mb-2 text-sm font-semibold text-amber-900">
+            Periksa kembali hasil identifikasi AI
+          </p>
+
+          <ul className="list-inside list-disc space-y-1 text-sm text-amber-800">
+            {aiMappingNotices.map((notice, index) => (
+              <li key={index}>{notice}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <ProductForm
         defaultValues={aiDraft ?? undefined}
