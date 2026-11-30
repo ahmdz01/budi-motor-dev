@@ -375,6 +375,7 @@ export async function signIn(formData: FormData): Promise<SignInResult> {
 
     logger.error('Exception tak terduga di signIn', {
       errorName: err instanceof Error ? err.name : 'UnknownError',
+      errorMessage: err instanceof Error ? err.message : String(err),
     });
 
     return {
