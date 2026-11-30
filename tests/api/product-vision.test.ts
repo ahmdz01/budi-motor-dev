@@ -1,12 +1,4 @@
-
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getUser: vi.fn(),
@@ -48,11 +40,7 @@ const validProduct = {
 };
 
 function createValidImage() {
-  return new File(
-    [Buffer.from([0xff, 0xd8, 0xff, 0x00])],
-    'product.jpg',
-    { type: 'image/jpeg' },
-  );
+  return new File([Buffer.from([0xff, 0xd8, 0xff, 0x00])], 'product.jpg', { type: 'image/jpeg' });
 }
 
 function createRequest(file?: File) {
@@ -62,13 +50,10 @@ function createRequest(file?: File) {
     formData.set('image', file);
   }
 
-  return new Request(
-    'http://localhost/api/ai/product-vision',
-    {
-      method: 'POST',
-      body: formData,
-    },
-  );
+  return new Request('http://localhost/api/ai/product-vision', {
+    method: 'POST',
+    body: formData,
+  });
 }
 
 describe('POST /api/ai/product-vision', () => {
@@ -178,11 +163,7 @@ describe('POST /api/ai/product-vision', () => {
   });
 
   it('menolak format gambar yang tidak didukung', async () => {
-    const file = new File(
-      [Buffer.from('not an image')],
-      'document.txt',
-      { type: 'text/plain' },
-    );
+    const file = new File([Buffer.from('not an image')], 'document.txt', { type: 'text/plain' });
 
     const response = await POST(createRequest(file));
 
@@ -191,11 +172,9 @@ describe('POST /api/ai/product-vision', () => {
   });
 
   it('menolak signature gambar yang tidak sesuai', async () => {
-    const file = new File(
-      [Buffer.from([0x00, 0x01, 0x02, 0x03])],
-      'invalid.jpg',
-      { type: 'image/jpeg' },
-    );
+    const file = new File([Buffer.from([0x00, 0x01, 0x02, 0x03])], 'invalid.jpg', {
+      type: 'image/jpeg',
+    });
 
     const response = await POST(createRequest(file));
 
@@ -206,11 +185,7 @@ describe('POST /api/ai/product-vision', () => {
   it('menolak gambar yang melebihi 4 MB', async () => {
     const bytes = Buffer.alloc(4 * 1024 * 1024 + 1);
 
-    const file = new File(
-      [bytes],
-      'large.jpg',
-      { type: 'image/jpeg' },
-    );
+    const file = new File([bytes], 'large.jpg', { type: 'image/jpeg' });
 
     const response = await POST(createRequest(file));
 
@@ -221,18 +196,14 @@ describe('POST /api/ai/product-vision', () => {
   it('memberikan status 503 ketika API key tidak tersedia', async () => {
     vi.stubEnv('OPENAI_API_KEY', '');
 
-    const response = await POST(
-      createRequest(createValidImage()),
-    );
+    const response = await POST(createRequest(createValidImage()));
 
     expect(response.status).toBe(503);
     expect(mocks.openaiResponsesCreate).not.toHaveBeenCalled();
   });
 
   it('menghasilkan identifikasi produk ketika AI berhasil', async () => {
-    const response = await POST(
-      createRequest(createValidImage()),
-    );
+    const response = await POST(createRequest(createValidImage()));
 
     const body = await response.json();
 
@@ -249,9 +220,7 @@ describe('POST /api/ai/product-vision', () => {
       output_text: 'not valid json',
     });
 
-    const response = await POST(
-      createRequest(createValidImage()),
-    );
+    const response = await POST(createRequest(createValidImage()));
 
     expect(response.status).toBe(502);
     expect(mocks.openaiResponsesCreate).toHaveBeenCalledTimes(1);
@@ -267,9 +236,7 @@ describe('POST /api/ai/product-vision', () => {
       }),
     });
 
-    const response = await POST(
-      createRequest(createValidImage()),
-    );
+    const response = await POST(createRequest(createValidImage()));
 
     expect(response.status).toBe(502);
   });
@@ -291,9 +258,7 @@ describe('POST /api/ai/product-vision', () => {
       output_text: '',
     });
 
-    const response = await POST(
-      createRequest(createValidImage()),
-    );
+    const response = await POST(createRequest(createValidImage()));
 
     expect(response.status).toBe(422);
   });
@@ -308,10 +273,24 @@ describe('POST /api/ai/product-vision', () => {
       output_text: '',
     });
 
-    const response = await POST(
-      createRequest(createValidImage()),
-    );
+    const response = await POST(createRequest(createValidImage()));
 
     expect(response.status).toBe(502);
+  });
+
+  it('menangani kondisi kredit API AI habis', async () => {
+    mocks.openaiResponsesCreate.mockRejectedValueOnce({
+      message: 'You have no credits remaining.',
+      status: 429,
+      code: 'credit_balance_exhausted',
+      type: 'insufficient_quota',
+    });
+
+    const response = await POST(createRequest(createValidImage()));
+
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body.error).toContain('Kuota layanan AI');
   });
 });

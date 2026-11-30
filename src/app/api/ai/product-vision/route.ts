@@ -413,9 +413,33 @@ ATURAN PENTING:
   } catch (error) {
     console.error('Vision AI error:', error);
 
+    const errorDetails =
+      typeof error === 'object' && error !== null
+        ? (error as {
+            status?: unknown;
+            code?: unknown;
+            type?: unknown;
+          })
+        : null;
+
+    const isCreditExhausted =
+      errorDetails?.status === 429 &&
+      (errorDetails.code === 'credit_balance_exhausted' ||
+        errorDetails.type === 'insufficient_quota');
+
+    if (isCreditExhausted) {
+      return NextResponse.json(
+        {
+          error:
+            'Kuota layanan AI sedang tidak tersedia. Silakan gunakan input manual untuk sementara.',
+        },
+        { status: 503 }
+      );
+    }
+
     return NextResponse.json(
       {
-        error: 'Gagal menganalisis foto barang.',
+        error: 'Gagal menganalisis foto barang. Silakan coba kembali nanti.',
       },
       { status: 500 }
     );
