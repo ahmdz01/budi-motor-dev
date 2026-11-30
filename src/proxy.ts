@@ -1,4 +1,3 @@
-
 import { createServerClient } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
 import {
@@ -43,7 +42,7 @@ export async function proxy(request: NextRequest) {
           });
         },
       },
-    },
+    }
   );
 
   const {
@@ -52,6 +51,13 @@ export async function proxy(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
   const isPublicPath = PUBLIC_PATHS.includes(pathname);
+
+  if (!user && pathname === '/api/ai/product-vision') {
+    return NextResponse.json(
+      { error: 'Sesi login tidak ditemukan. Silakan login kembali.' },
+      { status: 401 }
+    );
+  }
 
   if (!user && !isPublicPath && pathname !== '/') {
     return NextResponse.redirect(new URL('/login', request.url));
@@ -70,9 +76,7 @@ export async function proxy(request: NextRequest) {
         // Jangan biarkan error jaringan melewati pemeriksaan akses.
       }
 
-      const redirectResponse = NextResponse.redirect(
-        new URL('/login', request.url),
-      );
+      const redirectResponse = NextResponse.redirect(new URL('/login', request.url));
 
       // Pertahankan perubahan cookie yang dibuat oleh Supabase SSR.
       for (const cookie of supabaseResponse.cookies.getAll()) {
@@ -106,13 +110,11 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(new URL(home, request.url));
     }
 
-    const matchedRoute = Object.keys(RESTRICTED_ROUTES).find(
-      (route) => pathname === route || pathname.startsWith(`${route}/`),
-    );
+    const matchedRoute = Object.keys(RESTRICTED_ROUTES)
+      .filter((route) => pathname === route || pathname.startsWith(`${route}/`))
+      .sort((a, b) => b.length - a.length)[0];
 
-    const allowedRoles = matchedRoute
-      ? RESTRICTED_ROUTES[matchedRoute]
-      : undefined;
+    const allowedRoles = matchedRoute ? RESTRICTED_ROUTES[matchedRoute] : undefined;
 
     if (allowedRoles && !allowedRoles.includes(roleCode)) {
       return NextResponse.redirect(new URL(home, request.url));

@@ -1,14 +1,7 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import {
-  Camera,
-  Image as ImageIcon,
-  Sparkles,
-  Upload,
-  X,
-  RotateCcw,
-} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Camera, Image as ImageIcon, Sparkles, Upload, X, RotateCcw } from 'lucide-react';
 import { Button } from '@/shared/components/Button';
 
 export interface AIProductResult {
@@ -25,10 +18,7 @@ interface AIProductEntryProps {
   onApply?: (result: AIProductResult) => void;
 }
 
-export function AIProductEntry({
-  onCancel,
-  onApply,
-}: AIProductEntryProps) {
+export function AIProductEntry({ onCancel, onApply }: AIProductEntryProps) {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
@@ -37,93 +27,82 @@ export function AIProductEntry({
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [aiResult, setAiResult] = useState<AIProductResult | null>(null);
 
+  useEffect(() => {
+    if (!image) return;
+
+    return () => {
+      URL.revokeObjectURL(image);
+    };
+  }, [image]);
+
   function handleFile(file: File | undefined) {
-  if (!file) return;
+    if (!file) return;
 
-  if (!file.type.startsWith('image/')) {
-    alert('File harus berupa gambar.');
-    return;
-  }
-
-  if (file.size > 10 * 1024 * 1024) {
-    alert('Ukuran gambar maksimal 10 MB.');
-    return;
-  }
-
-  if (image) {
-    URL.revokeObjectURL(image);
-  }
-
- const url = URL.createObjectURL(file);
-
-setImage(url);
-setImageFile(file);
-setAiResult(null);
-}
-
-  function handleRemoveImage() {
-  if (image) {
-    URL.revokeObjectURL(image);
-  }
-
-  setImage(null);
-  setImageFile(null);
-  setAiResult(null);
-}
-
-  async function handleAnalyze() {
-  if (!imageFile) return;
-
-  setIsAnalyzing(true);
-
-  try {
-    const formData = new FormData();
-    formData.append('image', imageFile);
-
-    const response = await fetch('/api/ai/product-vision', {
-      method: 'POST',
-      body: formData,
-    });
-
-    const result = await response.json();
-
-    if (!response.ok) {
-      throw new Error(
-        result.error || 'Gagal menganalisis foto barang.',
-      );
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      alert('Format gambar harus JPEG, PNG, atau WEBP.');
+      return;
     }
 
-    setAiResult(result.data);
-  } catch (error) {
-    console.error('Vision AI error:', error);
+    if (file.size > 4 * 1024 * 1024) {
+      alert('Ukuran gambar maksimal 4 MB.');
+      return;
+    }
 
-    alert(
-      error instanceof Error
-        ? error.message
-        : 'Terjadi kesalahan saat menganalisis foto.',
-    );
-  } finally {
-    setIsAnalyzing(false);
+    const url = URL.createObjectURL(file);
+
+    setImage(url);
+    setImageFile(file);
+    setAiResult(null);
   }
-}
+
+  function handleRemoveImage() {
+    setImage(null);
+    setImageFile(null);
+    setAiResult(null);
+  }
+
+  async function handleAnalyze() {
+    if (!imageFile) return;
+
+    setIsAnalyzing(true);
+
+    try {
+      const formData = new FormData();
+      formData.append('image', imageFile);
+
+      const response = await fetch('/api/ai/product-vision', {
+        method: 'POST',
+        body: formData,
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || 'Gagal menganalisis foto barang.');
+      }
+
+      setAiResult(result.data);
+    } catch (error) {
+      console.error('Vision AI error:', error);
+
+      alert(error instanceof Error ? error.message : 'Terjadi kesalahan saat menganalisis foto.');
+    } finally {
+      setIsAnalyzing(false);
+    }
+  }
   return (
     <div className="mx-auto flex w-full max-w-2xl flex-col gap-5">
       {/* Header */}
       <div>
         <div className="flex items-center gap-2">
-          <Sparkles
-            size={21}
-            className="text-accent-600"
-          />
+          <Sparkles size={21} className="text-accent-600" />
 
-          <h2 className="text-xl font-semibold text-neutral-900">
-            Tambah Barang dengan AI
-          </h2>
+          <h2 className="text-xl font-semibold text-neutral-900">Tambah Barang dengan AI</h2>
         </div>
 
         <p className="mt-1 text-sm text-neutral-500">
-          Ambil foto barang atau pilih foto dari perangkat.
-          AI akan membantu mengidentifikasi informasi barang.
+          Ambil foto barang atau pilih foto dari perangkat. AI akan membantu mengidentifikasi
+          informasi barang.
         </p>
       </div>
 
@@ -135,29 +114,20 @@ setAiResult(null);
         <>
           <div className="flex min-h-64 flex-col items-center justify-center rounded-xl border-2 border-dashed border-neutral-300 bg-neutral-50 p-6 text-center">
             <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-white shadow-sm">
-              <Camera
-                size={30}
-                className="text-neutral-400"
-              />
+              <Camera size={30} className="text-neutral-400" />
             </div>
 
-            <p className="text-sm font-semibold text-neutral-800">
-              Foto barang untuk memulai
-            </p>
+            <p className="text-sm font-semibold text-neutral-800">Foto barang untuk memulai</p>
 
             <p className="mt-1 max-w-sm text-xs text-neutral-500">
-              Pastikan nama atau label barang terlihat jelas
-              agar AI dapat melakukan identifikasi dengan lebih
-              baik.
+              Pastikan nama atau label barang terlihat jelas agar AI dapat melakukan identifikasi
+              dengan lebih baik.
             </p>
           </div>
 
           {/* Tombol Kamera & Galeri */}
           <div className="grid gap-3 sm:grid-cols-2">
-            <Button
-              type="button"
-              onClick={() => cameraInputRef.current?.click()}
-            >
+            <Button type="button" onClick={() => cameraInputRef.current?.click()}>
               <Camera size={18} />
               Ambil Foto
             </Button>
@@ -176,7 +146,7 @@ setAiResult(null);
           <input
             ref={cameraInputRef}
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             capture="environment"
             className="hidden"
             onChange={(event) => {
@@ -220,15 +190,14 @@ setAiResult(null);
               onClick={handleRemoveImage}
               className="absolute top-3 right-3 flex h-9 w-9 items-center justify-center rounded-full bg-white text-neutral-700 shadow-md transition hover:bg-neutral-100"
               aria-label="Hapus foto"
+              disabled={isAnalyzing}
             >
               <X size={18} />
             </button>
           </div>
 
           <div className="rounded-lg border border-neutral-200 bg-white p-3">
-            <p className="text-sm font-medium text-neutral-800">
-              Foto siap dianalisis
-            </p>
+            <p className="text-sm font-medium text-neutral-800">Foto siap dianalisis</p>
 
             <p className="mt-1 text-xs text-neutral-500">
               Pastikan barang dan label terlihat cukup jelas.
@@ -255,24 +224,20 @@ setAiResult(null);
             >
               {!isAnalyzing && <Sparkles size={17} />}
 
-              {isAnalyzing
-                ? 'Menganalisis...'
-                : 'Analisis dengan AI'}
+              {isAnalyzing ? 'Menganalisis...' : 'Analisis dengan AI'}
             </Button>
           </div>
         </div>
       )}
 
-            {/* HASIL IDENTIFIKASI AI */}
+      {/* HASIL IDENTIFIKASI AI */}
       {aiResult && (
-        <div className="rounded-xl border border-accent-200 bg-accent-50 p-5">
+        <div className="border-accent-200 bg-accent-50 rounded-xl border p-5">
           <div className="mb-4 flex items-center gap-2">
             <Sparkles size={19} className="text-accent-600" />
 
             <div>
-              <h3 className="text-sm font-semibold text-neutral-900">
-                Hasil Identifikasi AI
-              </h3>
+              <h3 className="text-sm font-semibold text-neutral-900">Hasil Identifikasi AI</h3>
 
               <p className="text-xs text-neutral-500">
                 Periksa kembali hasil identifikasi sebelum digunakan.
@@ -282,9 +247,7 @@ setAiResult(null);
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="text-xs font-medium text-neutral-600">
-                Nama Barang
-              </label>
+              <label className="text-xs font-medium text-neutral-600">Nama Barang</label>
 
               <input
                 type="text"
@@ -296,17 +259,15 @@ setAiResult(null);
                           ...prev,
                           name: event.target.value,
                         }
-                      : prev,
+                      : prev
                   )
                 }
-                className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500"
+                className="focus:border-accent-500 focus:ring-accent-500 mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:ring-1"
               />
             </div>
 
             <div>
-              <label className="text-xs font-medium text-neutral-600">
-                Merek
-              </label>
+              <label className="text-xs font-medium text-neutral-600">Merek</label>
 
               <input
                 type="text"
@@ -318,17 +279,15 @@ setAiResult(null);
                           ...prev,
                           brand: event.target.value,
                         }
-                      : prev,
+                      : prev
                   )
                 }
-                className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500"
+                className="focus:border-accent-500 focus:ring-accent-500 mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:ring-1"
               />
             </div>
 
             <div>
-              <label className="text-xs font-medium text-neutral-600">
-                Kategori
-              </label>
+              <label className="text-xs font-medium text-neutral-600">Kategori</label>
 
               <input
                 type="text"
@@ -340,17 +299,15 @@ setAiResult(null);
                           ...prev,
                           category: event.target.value,
                         }
-                      : prev,
+                      : prev
                   )
                 }
-                className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500"
+                className="focus:border-accent-500 focus:ring-accent-500 mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:ring-1"
               />
             </div>
 
             <div>
-              <label className="text-xs font-medium text-neutral-600">
-                Tipe
-              </label>
+              <label className="text-xs font-medium text-neutral-600">Tipe</label>
 
               <input
                 type="text"
@@ -362,17 +319,15 @@ setAiResult(null);
                           ...prev,
                           type: event.target.value,
                         }
-                      : prev,
+                      : prev
                   )
                 }
-                className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500"
+                className="focus:border-accent-500 focus:ring-accent-500 mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:ring-1"
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="text-xs font-medium text-neutral-600">
-                Spesifikasi
-              </label>
+              <label className="text-xs font-medium text-neutral-600">Spesifikasi</label>
 
               <input
                 type="text"
@@ -384,19 +339,17 @@ setAiResult(null);
                           ...prev,
                           specification: event.target.value,
                         }
-                      : prev,
+                      : prev
                   )
                 }
-                className="mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:border-accent-500 focus:ring-1 focus:ring-accent-500"
+                className="focus:border-accent-500 focus:ring-accent-500 mt-1 w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm outline-none focus:ring-1"
               />
             </div>
           </div>
 
           <div className="mt-4 rounded-lg border border-neutral-200 bg-white p-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-neutral-600">
-                Tingkat Keyakinan AI
-              </span>
+              <span className="text-xs font-medium text-neutral-600">Tingkat Keyakinan AI</span>
 
               <span className="text-sm font-semibold text-neutral-900">
                 {Math.round(aiResult.confidence * 100)}%
@@ -405,12 +358,9 @@ setAiResult(null);
 
             <div className="mt-2 h-2 overflow-hidden rounded-full bg-neutral-200">
               <div
-                className="h-full rounded-full bg-accent-500 transition-all"
+                className="bg-accent-500 h-full rounded-full transition-all"
                 style={{
-                  width: `${Math.min(
-                    Math.max(aiResult.confidence * 100, 0),
-                    100,
-                  )}%`,
+                  width: `${Math.min(Math.max(aiResult.confidence * 100, 0), 100)}%`,
                 }}
               />
             </div>
@@ -418,9 +368,8 @@ setAiResult(null);
 
           <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
             <p className="text-xs text-amber-800">
-              <strong>Perhatian:</strong> hasil AI merupakan bantuan
-              identifikasi. Pastikan informasi barang sudah benar sebelum
-              dilanjutkan ke proses pendataan.
+              <strong>Perhatian:</strong> hasil AI merupakan bantuan identifikasi. Pastikan
+              informasi barang sudah benar sebelum dilanjutkan ke proses pendataan.
             </p>
           </div>
 
@@ -445,15 +394,10 @@ setAiResult(null);
 
       <div className="rounded-lg border border-neutral-200 bg-neutral-50 p-3">
         <div className="flex gap-2">
-          <Upload
-            size={16}
-            className="mt-0.5 shrink-0 text-neutral-400"
-          />
+          <Upload size={16} className="mt-0.5 shrink-0 text-neutral-400" />
 
           <div>
-            <p className="text-xs font-medium text-neutral-700">
-              Tips foto
-            </p>
+            <p className="text-xs font-medium text-neutral-700">Tips foto</p>
 
             <ul className="mt-1 list-inside list-disc text-xs text-neutral-500">
               <li>Gunakan pencahayaan yang cukup.</li>
@@ -466,12 +410,7 @@ setAiResult(null);
       </div>
 
       {/* Kembali */}
-      <Button
-        type="button"
-        variant="secondary"
-        onClick={onCancel}
-        disabled={isAnalyzing}
-      >
+      <Button type="button" variant="secondary" onClick={onCancel} disabled={isAnalyzing}>
         Kembali ke Input Manual
       </Button>
     </div>

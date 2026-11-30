@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { createClient } from '@/shared/lib/supabase/server';
+import { createServiceRoleClient } from '@/shared/lib/supabase/serviceRole';
 import OpenAI from 'openai';
 
 const productSchema = {
@@ -24,36 +26,136 @@ const productSchema = {
       type: 'number',
     },
   },
-  required: [
-    'name',
-    'brand',
-    'category',
-    'type',
-    'specification',
-    'confidence',
-  ],
+  required: ['name', 'brand', 'category', 'type', 'specification', 'confidence'],
 };
+
+type ProductIdentification = {
+  name: string | null;
+  brand: string | null;
+  category: string | null;
+  type: string | null;
+  specification: string | null;
+  confidence: number;
+};
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string';
+}
+
+function isProductIdentification(value: unknown): value is ProductIdentification {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+
+  const data = value as Record<string, unknown>;
+
+  const requiredKeys = ['name', 'brand', 'category', 'type', 'specification', 'confidence'];
+
+  const hasCorrectKeys =
+    Object.keys(data).length === requiredKeys.length &&
+    requiredKeys.every((key) => Object.prototype.hasOwnProperty.call(data, key));
+
+  return (
+    hasCorrectKeys &&
+    isNullableString(data.name) &&
+    (data.name === null || data.name.length <= 150) &&
+    isNullableString(data.brand) &&
+    isNullableString(data.category) &&
+    isNullableString(data.type) &&
+    isNullableString(data.specification) &&
+    typeof data.confidence === 'number' &&
+    Number.isFinite(data.confidence) &&
+    data.confidence >= 0 &&
+    data.confidence <= 1
+  );
+}
 
 export async function POST(request: Request) {
   try {
-    // API key hanya dibutuhkan ketika endpoint benar-benar dipanggil.
-    // Dengan cara ini, proses build Vercel tidak gagal jika
-    // OPENAI_API_KEY belum tersedia pada saat build.
-    const apiKey = process.env.OPENAI_API_KEY;
+    // 1. Verifikasi sesi pengguna
+    const supabase = await createClient();
 
-    if (!apiKey) {
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return NextResponse.json(
+        { error: 'Sesi login tidak ditemukan. Silakan login kembali.' },
+        { status: 401 }
+      );
+    }
+
+    // 2. Batasi akses hanya untuk pengelola inventori
+    const allowedRoles = ['owner', 'admin', 'super_admin'];
+    const roleCode = user.app_metadata?.role_code;
+
+    if (typeof roleCode !== 'string' || !allowedRoles.includes(roleCode)) {
+      return NextResponse.json(
+        { error: 'Anda tidak memiliki akses untuk menggunakan AI Vision.' },
+        { status: 403 }
+      );
+    }
+
+    // Rate limit: maksimal 10 request AI Vision per pengguna per menit.
+    const serviceClient = createServiceRoleClient();
+
+    const { data: rateLimitData, error: rateLimitError } = await serviceClient.rpc(
+      'consume_ai_vision_rate_limit',
+      {
+        p_user_id: user.id,
+      }
+    );
+
+    // Jika database gagal memeriksa limit, jangan lanjutkan ke AI.
+    if (rateLimitError) {
+      console.error('AI Vision rate limit error:', rateLimitError);
+
       return NextResponse.json(
         {
-          error: 'OPENAI_API_KEY belum dikonfigurasi di server.',
+          error: 'Pembatasan penggunaan AI sedang tidak tersedia. Silakan coba lagi.',
         },
         { status: 503 }
       );
     }
 
-    // OpenAI client dibuat saat runtime, bukan saat module di-load.
-    const openai = new OpenAI({
-      apiKey,
-    });
+    // RPC RETURNS TABLE menghasilkan array baris.
+    const rateLimit = Array.isArray(rateLimitData) ? rateLimitData[0] : null;
+
+    // Pastikan respons RPC valid.
+    if (
+      !rateLimit ||
+      typeof rateLimit.allowed !== 'boolean' ||
+      typeof rateLimit.retry_after_seconds !== 'number' ||
+      !Number.isFinite(rateLimit.retry_after_seconds)
+    ) {
+      console.error('Respons RPC AI Vision rate limit tidak valid.');
+
+      return NextResponse.json(
+        {
+          error: 'Tidak dapat memverifikasi batas penggunaan AI.',
+        },
+        { status: 503 }
+      );
+    }
+
+    // Tolak request ke-11 dan seterusnya dalam periode satu menit.
+    if (!rateLimit.allowed) {
+      const retryAfter = Math.max(1, Math.ceil(rateLimit.retry_after_seconds));
+
+      return NextResponse.json(
+        {
+          error: 'Batas penggunaan AI Vision tercapai. Silakan coba kembali setelah jeda.',
+        },
+        {
+          status: 429,
+          headers: {
+            'Retry-After': String(retryAfter),
+          },
+        }
+      );
+    }
 
     const formData = await request.formData();
 
@@ -68,29 +170,97 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!file.type.startsWith('image/')) {
+    const allowedImageTypes = ['image/jpeg', 'image/png', 'image/webp'];
+
+    if (!allowedImageTypes.includes(file.type)) {
       return NextResponse.json(
         {
-          error: 'File harus berupa gambar.',
+          error: 'Format gambar harus JPEG, PNG, atau WEBP.',
         },
         { status: 400 }
       );
     }
 
-    if (file.size > 10 * 1024 * 1024) {
+    if (file.size > 4 * 1024 * 1024) {
       return NextResponse.json(
         {
-          error: 'Ukuran gambar maksimal 10 MB.',
+          error: 'Ukuran gambar maksimal 4 MB.',
         },
-        { status: 400 }
+        { status: 413 }
       );
     }
 
     const arrayBuffer = await file.arrayBuffer();
+    const imageBytes = new Uint8Array(arrayBuffer);
+
+    // Validasi signature JPEG
+    const isJpeg =
+      imageBytes.length >= 3 &&
+      imageBytes[0] === 0xff &&
+      imageBytes[1] === 0xd8 &&
+      imageBytes[2] === 0xff;
+
+    // Validasi signature PNG
+    const isPng =
+      imageBytes.length >= 8 &&
+      imageBytes[0] === 0x89 &&
+      imageBytes[1] === 0x50 &&
+      imageBytes[2] === 0x4e &&
+      imageBytes[3] === 0x47 &&
+      imageBytes[4] === 0x0d &&
+      imageBytes[5] === 0x0a &&
+      imageBytes[6] === 0x1a &&
+      imageBytes[7] === 0x0a;
+
+    // Validasi signature WEBP
+    const isWebp =
+      imageBytes.length >= 12 &&
+      imageBytes[0] === 0x52 &&
+      imageBytes[1] === 0x49 &&
+      imageBytes[2] === 0x46 &&
+      imageBytes[3] === 0x46 &&
+      imageBytes[8] === 0x57 &&
+      imageBytes[9] === 0x45 &&
+      imageBytes[10] === 0x42 &&
+      imageBytes[11] === 0x50;
+
+    const detectedMimeType = isJpeg
+      ? 'image/jpeg'
+      : isPng
+        ? 'image/png'
+        : isWebp
+          ? 'image/webp'
+          : null;
+
+    if (!detectedMimeType || detectedMimeType !== file.type) {
+      return NextResponse.json(
+        {
+          error: 'Isi file tidak sesuai dengan format gambar yang dikirim.',
+        },
+        { status: 400 }
+      );
+    }
 
     const base64 = Buffer.from(arrayBuffer).toString('base64');
+    const imageDataUrl = `data:${detectedMimeType};base64,${base64}`;
 
-    const imageDataUrl = `data:${file.type};base64,${base64}`;
+    // API key hanya dibutuhkan ketika endpoint benar-benar dipanggil.
+    // Dengan cara ini, proses build Vercel tidak gagal jika
+    // OPENAI_API_KEY belum tersedia pada saat build.
+    const apiKey = process.env.OPENAI_API_KEY;
+
+    if (!apiKey) {
+      return NextResponse.json(
+        {
+          error: 'OPENAI_API_KEY belum dikonfigurasi di server.',
+        },
+        { status: 503 }
+      );
+    }
+
+    const openai = new OpenAI({
+      apiKey,
+    });
 
     const response = await openai.responses.create({
       model: 'gpt-5',
@@ -159,7 +329,82 @@ ATURAN PENTING:
       },
     });
 
-    const result = JSON.parse(response.output_text);
+    // 1. Periksa apakah analisis selesai
+    if (response.status === 'incomplete') {
+      console.warn('Vision AI incomplete:', response.incomplete_details);
+
+      return NextResponse.json(
+        { error: 'Analisis foto belum selesai. Silakan coba kembali.' },
+        { status: 502 }
+      );
+    }
+
+    // 2. Pastikan respons berhasil diselesaikan
+    if (response.status !== 'completed') {
+      console.error('Vision AI response gagal:', response.status, response.error);
+
+      return NextResponse.json(
+        { error: 'Layanan AI gagal menyelesaikan analisis.' },
+        { status: 502 }
+      );
+    }
+
+    // 3. Periksa apakah AI menolak permintaan
+    const hasRefusal = response.output.some(
+      (item) =>
+        item.type === 'message' && item.content.some((content) => content.type === 'refusal')
+    );
+
+    if (hasRefusal) {
+      return NextResponse.json(
+        { error: 'AI tidak dapat memproses foto tersebut.' },
+        { status: 422 }
+      );
+    }
+
+    // 4. Pastikan respons memiliki teks
+    const outputText = response.output_text.trim();
+
+    if (!outputText) {
+      return NextResponse.json(
+        { error: 'AI tidak menghasilkan data identifikasi.' },
+        { status: 502 }
+      );
+    }
+
+    // 5. Parse JSON dengan penanganan error
+    let parsedResult: unknown;
+
+    try {
+      parsedResult = JSON.parse(outputText);
+    } catch (parseError) {
+      console.error('JSON hasil Vision AI tidak valid:', parseError);
+
+      return NextResponse.json(
+        { error: 'Format hasil identifikasi AI tidak valid.' },
+        { status: 502 }
+      );
+    }
+
+    // 6. Validasi struktur dan tipe data
+    if (!isProductIdentification(parsedResult)) {
+      console.error('Struktur hasil Vision AI tidak sesuai schema.');
+
+      return NextResponse.json(
+        { error: 'Data hasil identifikasi AI tidak sesuai format.' },
+        { status: 502 }
+      );
+    }
+
+    // 7. Normalisasi hasil identifikasi
+    const result: ProductIdentification = {
+      name: parsedResult.name?.trim() || null,
+      brand: parsedResult.brand?.trim() || null,
+      category: parsedResult.category?.trim() || null,
+      type: parsedResult.type?.trim() || null,
+      specification: parsedResult.specification?.trim() || null,
+      confidence: parsedResult.confidence,
+    };
 
     return NextResponse.json({
       success: true,
@@ -168,9 +413,33 @@ ATURAN PENTING:
   } catch (error) {
     console.error('Vision AI error:', error);
 
+    const errorDetails =
+      typeof error === 'object' && error !== null
+        ? (error as {
+            status?: unknown;
+            code?: unknown;
+            type?: unknown;
+          })
+        : null;
+
+    const isCreditExhausted =
+      errorDetails?.status === 429 &&
+      (errorDetails.code === 'credit_balance_exhausted' ||
+        errorDetails.type === 'insufficient_quota');
+
+    if (isCreditExhausted) {
+      return NextResponse.json(
+        {
+          error:
+            'Kuota layanan AI sedang tidak tersedia. Silakan gunakan input manual untuk sementara.',
+        },
+        { status: 503 }
+      );
+    }
+
     return NextResponse.json(
       {
-        error: 'Gagal menganalisis foto barang.',
+        error: 'Gagal menganalisis foto barang. Silakan coba kembali nanti.',
       },
       { status: 500 }
     );
