@@ -246,24 +246,29 @@ export async function POST(request: Request) {
 
     // API key hanya dibutuhkan ketika endpoint benar-benar dipanggil.
     // Dengan cara ini, proses build Vercel tidak gagal jika
-    // OPENAI_API_KEY belum tersedia pada saat build.
-    const apiKey = process.env.OPENAI_API_KEY;
+    // DEEPSEEK_API_KEY belum tersedia pada saat build.
+    const apiKey = process.env.DEEPSEEK_API_KEY;
 
     if (!apiKey) {
       return NextResponse.json(
         {
-          error: 'OPENAI_API_KEY belum dikonfigurasi di server.',
+          error: 'DEEPSEEK_API_KEY belum dikonfigurasi di server.',
         },
         { status: 503 }
       );
     }
 
-    const openai = new OpenAI({
+    const deepseek = new OpenAI({
       apiKey,
+      baseURL: 'https://api.deepseek.com',
     });
 
-    const response = await openai.responses.create({
-      model: 'gpt-5',
+    const response = await deepseek.responses.create({
+      model: 'deepseek-flash',
+      reasoning: {
+        effort: 'none',
+      },
+      max_output_tokens: 512,
 
       input: [
         {
@@ -323,7 +328,6 @@ ATURAN PENTING:
         format: {
           type: 'json_schema',
           name: 'bm_motor_product_identification',
-          strict: true,
           schema: productSchema,
         },
       },
@@ -422,16 +426,12 @@ ATURAN PENTING:
           })
         : null;
 
-    const isCreditExhausted =
-      errorDetails?.status === 429 &&
-      (errorDetails.code === 'credit_balance_exhausted' ||
-        errorDetails.type === 'insufficient_quota');
+    const isDeepSeekBalanceInsufficient = errorDetails?.status === 402;
 
-    if (isCreditExhausted) {
+    if (isDeepSeekBalanceInsufficient) {
       return NextResponse.json(
         {
-          error:
-            'Kuota layanan AI sedang tidak tersedia. Silakan gunakan input manual untuk sementara.',
+          error: 'Saldo DeepSeek API tidak mencukupi. Silakan isi ulang saldo akun DeepSeek.',
         },
         { status: 503 }
       );

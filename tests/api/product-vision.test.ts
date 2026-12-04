@@ -59,7 +59,7 @@ function createRequest(file?: File) {
 describe('POST /api/ai/product-vision', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.stubEnv('OPENAI_API_KEY', 'fake-test-key');
+    vi.stubEnv('DEEPSEEK_API_KEY', 'fake-test-key');
 
     mocks.getUser.mockResolvedValue({
       data: {
@@ -194,7 +194,7 @@ describe('POST /api/ai/product-vision', () => {
   });
 
   it('memberikan status 503 ketika API key tidak tersedia', async () => {
-    vi.stubEnv('OPENAI_API_KEY', '');
+    vi.stubEnv('DEEPSEEK_API_KEY', '');
 
     const response = await POST(createRequest(createValidImage()));
 
@@ -278,12 +278,10 @@ describe('POST /api/ai/product-vision', () => {
     expect(response.status).toBe(502);
   });
 
-  it('menangani kondisi kredit API AI habis', async () => {
+  it('menangani saldo DeepSeek API tidak mencukupi', async () => {
     mocks.openaiResponsesCreate.mockRejectedValueOnce({
-      message: 'You have no credits remaining.',
-      status: 429,
-      code: 'credit_balance_exhausted',
-      type: 'insufficient_quota',
+      message: 'Insufficient Balance',
+      status: 402,
     });
 
     const response = await POST(createRequest(createValidImage()));
@@ -291,6 +289,6 @@ describe('POST /api/ai/product-vision', () => {
     const body = await response.json();
 
     expect(response.status).toBe(503);
-    expect(body.error).toContain('Kuota layanan AI');
+    expect(body.error).toContain('Saldo DeepSeek API');
   });
 });
