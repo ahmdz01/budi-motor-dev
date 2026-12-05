@@ -16,10 +16,7 @@ import { useCategories } from '@/features/master-data/hooks/useCategories';
 import { useBrands } from '@/features/master-data/hooks/useBrands';
 import type { ProductInput } from '@/features/master-data/validation/productSchema';
 import { buildProductName } from '@/features/master-data/utils/productName';
-
-function normalizeText(value: string): string {
-  return value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('id-ID');
-}
+import { findMasterDataMatch } from '@/features/master-data/utils/masterDataMatching';
 
 // Gabungkan nama, tipe, dan spesifikasi tanpa mengulang informasi
 // yang sudah tercantum pada bagian sebelumnya.
@@ -45,20 +42,32 @@ export default function NewProductPage() {
     const categoryName = result.category?.trim() ?? '';
     const brandName = result.brand?.trim() ?? '';
 
-    // Cocokkan kategori dengan data master.
-    const matchedCategory = categoryName
-      ? categories.find((category) => normalizeText(category.name) === normalizeText(categoryName))
-      : undefined;
+    // Smart Matching kategori.
+    const categoryMatch = findMasterDataMatch('category', categoryName, categories);
 
-    // Cocokkan merek dengan data master.
-    const matchedBrand = brandName
-      ? brands.find((brand) => normalizeText(brand.name) === normalizeText(brandName))
-      : undefined;
+    const matchedCategory = categoryMatch.option;
+
+    // Smart Matching merek.
+    const brandMatch = findMasterDataMatch('brand', brandName, brands);
+
+    const matchedBrand = brandMatch.option;
 
     // Gabungkan nama barang, tipe, dan spesifikasi.
     const productName = buildProductName(result);
 
     const notices: string[] = [];
+
+    if (categoryMatch.matchType === 'alias' && matchedCategory) {
+      notices.push(
+        `Kategori "${categoryName}" dicocokkan dengan "${matchedCategory.name}" dari Data Master.`
+      );
+    }
+
+    if (brandMatch.matchType === 'alias' && matchedBrand) {
+      notices.push(
+        `Merek "${brandName}" dicocokkan dengan "${matchedBrand.name}" dari Data Master.`
+      );
+    }
 
     if (isProductsLoading || isProductsError) {
       notices.push(

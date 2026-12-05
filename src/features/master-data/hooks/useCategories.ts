@@ -1,21 +1,25 @@
 'use client';
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createClient } from '@/shared/lib/supabase/client';
+import { createOrReuseMasterData } from '../utils/masterDataMatching';
 import type { Category } from '../types';
+
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === '23505';
+}
 
 export function useCategories() {
   return useQuery({
     queryKey: ['categories'],
     queryFn: async (): Promise<Category[]> => {
       const supabase = createClient();
+
       const { data, error } = await supabase.from('categories').select('id, name').order('name');
 
       if (error) throw error;
       return data;
     },
-    // Data referensi jarang berubah — staleTime lebih panjang
-    // dari default global (30 detik), tidak perlu sering refetch.
     staleTime: 5 * 60 * 1000,
   });
 }
@@ -26,19 +30,37 @@ export function useCreateCategory() {
   return useMutation({
     mutationFn: async (name: string) => {
       const supabase = createClient();
-      const { data, error } = await supabase
-        .from('categories')
-        .insert({ name })
-        .select('id, name')
-        .single();
 
-      if (error) throw error;
-      return data as Category;
+      return createOrReuseMasterData<Category>({
+        kind: 'category',
+        name,
+
+        fetchOptions: async () => {
+          const { data, error } = await supabase.from('categories').select('id, name');
+
+          if (error) throw error;
+          return data ?? [];
+        },
+
+        insert: async (normalizedName) => {
+          const { data, error } = await supabase
+            .from('categories')
+            .insert({ name: normalizedName })
+            .select('id, name')
+            .single();
+
+          if (error) throw error;
+          return data;
+        },
+
+        isDuplicateError: isUniqueViolation,
+      });
     },
+
     onSuccess: () => {
-      // Invalidate cache — memicu refetch otomatis di semua
-      // komponen yang pakai useCategories(), tanpa reload manual.
-      queryClient.invalidateQueries({ queryKey: ['categories'] });
+      queryClient.invalidateQueries({
+        queryKey: ['categories'],
+      });
     },
   });
 }

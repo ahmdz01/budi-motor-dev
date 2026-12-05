@@ -8,6 +8,7 @@ import { Button } from '@/shared/components/Button';
 interface Option {
   id: string;
   name: string;
+  reused?: boolean;
 }
 
 interface CategoryBrandComboboxProps {
@@ -19,12 +20,23 @@ interface CategoryBrandComboboxProps {
   isCreating: boolean;
 }
 
-/**
- * Pola "pilih atau tambah baru" — sesuai BR-INV-04/BR-SUP-01:
- * Admin bisa pilih dari daftar existing, atau ketik nama baru dan
- * langsung tersimpan tanpa pindah halaman. Dipakai untuk Category,
- * Brand, dan nanti Supplier (form Barang Masuk, Phase 5).
- */
+function getErrorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    return error.message;
+  }
+
+  if (
+    typeof error === 'object' &&
+    error !== null &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return error.message;
+  }
+
+  return 'Gagal menyimpan data. Silakan coba kembali.';
+}
+
 export function CategoryBrandCombobox({
   label,
   options,
@@ -35,19 +47,40 @@ export function CategoryBrandCombobox({
 }: CategoryBrandComboboxProps) {
   const [isAddingNew, setIsAddingNew] = useState(false);
   const [newName, setNewName] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
 
   async function handleCreate() {
-    if (!newName.trim()) return;
-    const created = await onCreateNew(newName.trim());
-    onChange(created.id);
-    setNewName('');
-    setIsAddingNew(false);
+    const trimmedName = newName.trim();
+
+    if (!trimmedName) return;
+
+    setCreateError(null);
+    setFeedback(null);
+
+    try {
+      const created = await onCreateNew(trimmedName);
+
+      onChange(created.id);
+
+      setNewName('');
+      setIsAddingNew(false);
+
+      setFeedback(
+        created.reused
+          ? `"${created.name}" sudah tersedia. Data yang ada digunakan.`
+          : `"${created.name}" berhasil ditambahkan ke Data Master.`
+      );
+    } catch (error) {
+      setCreateError(getErrorMessage(error));
+    }
   }
 
   if (isAddingNew) {
     return (
       <div className="flex flex-col gap-1.5">
         <label className="text-sm font-medium text-neutral-700">{label} Baru</label>
+
         <div className="flex gap-2">
           <Input
             value={newName}
@@ -55,13 +88,30 @@ export function CategoryBrandCombobox({
             placeholder={`Nama ${label.toLowerCase()} baru`}
             autoFocus
           />
+
           <Button type="button" size="md" onClick={handleCreate} isLoading={isCreating}>
             Simpan
           </Button>
-          <Button type="button" variant="secondary" size="md" onClick={() => setIsAddingNew(false)}>
+
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            onClick={() => {
+              setIsAddingNew(false);
+              setNewName('');
+              setCreateError(null);
+            }}
+          >
             Batal
           </Button>
         </div>
+
+        {createError && (
+          <p role="alert" className="text-danger-600 text-sm">
+            {createError}
+          </p>
+        )}
       </div>
     );
   }
@@ -69,25 +119,46 @@ export function CategoryBrandCombobox({
   return (
     <div className="flex flex-col gap-1.5">
       <label className="text-sm font-medium text-neutral-700">{label}</label>
+
       <div className="flex gap-2">
         <select
           value={value ?? ''}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setFeedback(null);
+          }}
           className="focus:border-accent-500 focus:ring-accent-100 flex-1 rounded-md border border-neutral-300 px-4 py-2.5 text-base focus:ring-2 focus:outline-none"
         >
           <option value="" disabled>
             Pilih {label.toLowerCase()}
           </option>
+
           {options.map((opt) => (
             <option key={opt.id} value={opt.id}>
               {opt.name}
             </option>
           ))}
         </select>
-        <Button type="button" variant="secondary" size="md" onClick={() => setIsAddingNew(true)}>
+
+        <Button
+          type="button"
+          variant="secondary"
+          size="md"
+          onClick={() => {
+            setFeedback(null);
+            setCreateError(null);
+            setIsAddingNew(true);
+          }}
+        >
           <Plus size={18} />
         </Button>
       </div>
+
+      {feedback && (
+        <p role="status" className="text-success-700 text-xs">
+          {feedback}
+        </p>
+      )}
     </div>
   );
 }
